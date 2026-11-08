@@ -75,17 +75,80 @@ class Memorizer extends Model
 
     public function scopeMatching(Builder $query, string $term): Builder
     {
-        $term = trim($term);
-        $phoneDigits = ltrim(preg_replace('/\D/', '', $term), '0');
-        $isBirthYear = preg_match('/^\d{4}$/', $term) === 1;
-        $birthDate = static::parseBirthDate($term);
+        $term = static::normalizeSearchTerm($term);
+
+        if ($term === '') {
+            return $query;
+        }
+
+        if (preg_match('#^[\d\s+().\-/]+$#', $term)) {
+            return static::matchingNumber($query, $term);
+        }
+
+        foreach (preg_split('/\s+/u', static::foldArabic($term)) as $word) {
+            $pattern = '%'.addcslashes($word, '\\%_').'%';
+            $searchableName = static::foldedArabicColumn('name');
+
+            $query->where(fn (Builder $query) => $query
+                ->whereRaw("{$searchableName} LIKE ?", [$pattern])
+                ->orWhereHas('guardian', fn (Builder $query) => $query->whereRaw("{$searchableName} LIKE ?", [$pattern])));
+        }
+
+        return $query;
+    }
+
+    protected static function matchingNumber(Builder $query, string $term): Builder
+    {
+        $digits = preg_replace('/\D/', '', $term);
+
+        if ($birthDate = static::parseBirthDate($term)) {
+            return $query->whereDate('birth_date', $birthDate);
+        }
+
+        if (strlen($digits) < 2) {
+            return $query;
+        }
+
+        $isBirthYear = preg_match('/^(19|20)\d{2}$/', $term) === 1;
 
         return $query->where(fn (Builder $query) => $query
-            ->where('name', 'like', "%{$term}%")
-            ->orWhereRelation('guardian', 'name', 'like', "%{$term}%")
-            ->when(strlen($phoneDigits) >= 3, fn (Builder $query) => $query->orWhereRaw("REPLACE(REPLACE(REPLACE(phone, ' ', ''), '-', ''), '+', '') LIKE ?", ["%{$phoneDigits}%"]))
             ->when($isBirthYear, fn (Builder $query) => $query->orWhereYear('birth_date', $term))
-            ->when($birthDate, fn (Builder $query) => $query->orWhereDate('birth_date', $birthDate)));
+            ->orWhere(fn (Builder $query) => static::wherePhoneMatches($query, 'phone', $term))
+            ->orWhereHas('guardian', fn (Builder $query) => static::wherePhoneMatches($query, 'phone', $term)));
+    }
+
+    protected static function wherePhoneMatches(Builder $query, string $column, string $term): Builder
+    {
+        $digits = preg_replace('/\D/', '', $term);
+        $normalized = "REPLACE(REPLACE(REPLACE(REPLACE({$column}, ' ', ''), '-', ''), '+', ''), '(', '')";
+
+        if (! preg_match('/^[\s(]*(\+|0)/', $term) && ! str_starts_with($digits, '212')) {
+            return $query->whereRaw("{$normalized} LIKE ?", ["%{$digits}%"]);
+        }
+
+        $national = preg_replace('/^(00212|212|0)/', '', $digits);
+
+        return $query->whereRaw("({$normalized} LIKE ? OR {$normalized} LIKE ?)", ["212{$national}%", "0{$national}%"]);
+    }
+
+    protected static function normalizeSearchTerm(string $term): string
+    {
+        $term = strtr($term, [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4', '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+            '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4', '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+        ]);
+
+        return trim(preg_replace('/\s+/u', ' ', preg_replace('/[\p{Mn}ـ]/u', '', $term)));
+    }
+
+    protected static function foldArabic(string $text): string
+    {
+        return strtr($text, ['أ' => 'ا', 'إ' => 'ا', 'آ' => 'ا', 'ٱ' => 'ا', 'ى' => 'ي', 'ئ' => 'ي', 'ة' => 'ه', 'ؤ' => 'و']);
+    }
+
+    protected static function foldedArabicColumn(string $column): string
+    {
+        return "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE({$column}, 'أ', 'ا'), 'إ', 'ا'), 'آ', 'ا'), 'ٱ', 'ا'), 'ى', 'ي'), 'ئ', 'ي'), 'ة', 'ه'), 'ؤ', 'و')";
     }
 
     protected static function parseBirthDate(string $term): ?string
