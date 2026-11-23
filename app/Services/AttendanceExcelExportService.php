@@ -18,6 +18,7 @@ use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
+use PhpOffice\PhpSpreadsheet\Worksheet\PageSetup;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\ResponseHeaderBag;
@@ -104,18 +105,7 @@ class AttendanceExcelExportService
             $this->buildDetailsSheet($spreadsheet, $context);
         }
 
-        $tmpFile = tempnam(sys_get_temp_dir(), 'attendance-export-');
-        $writer = new Xlsx($spreadsheet);
-        $writer->save($tmpFile);
-
-        return response()->download(
-            $tmpFile,
-            $this->makeFileName($group, $dateFrom, $dateTo),
-            ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']
-        )->deleteFileAfterSend(true)->setContentDisposition(
-            ResponseHeaderBag::DISPOSITION_ATTACHMENT,
-            $this->makeFileName($group, $dateFrom, $dateTo)
-        );
+        return $this->downloadSpreadsheet($spreadsheet, $this->makeFileName($group, $dateFrom, $dateTo), 'attendance-export-');
     }
 
     public function downloadAllGroups(array $options): BinaryFileResponse
@@ -197,15 +187,374 @@ class AttendanceExcelExportService
             $this->buildCombinedDetailsSheet($spreadsheet, $contexts);
         }
 
-        $tmpFile = tempnam(sys_get_temp_dir(), 'attendance-export-all-groups-');
-        $writer = new Xlsx($spreadsheet);
-        $writer->save($tmpFile);
-
         $fileName = sprintf(
             'attendance-grades-all-groups-%s-to-%s.xlsx',
             $dateFrom->format('Y-m-d'),
             $dateTo->format('Y-m-d'),
         );
+
+        return $this->downloadSpreadsheet($spreadsheet, $fileName, 'attendance-export-all-groups-');
+    }
+
+    public function validateOptions(array $options): void
+    {
+        $this->resolveDateRange($options['date_from'], $options['date_to']);
+    }
+
+    // ─── Absence Report (printable) ────────────────────────────────────
+
+    private const REPORT_ORG_NAME = 'جمعية ابن أبي زيد القيرواني';
+
+    private const REPORT_INK = '0D5D3F';
+
+    private const REPORT_SOFT = 'E8F3EE';
+
+    /**
+     * Printable absence workbook built from AbsenceReportService::build().
+     */
+    public function downloadAbsenceReport(array $report): BinaryFileResponse
+    {
+        $spreadsheet = new Spreadsheet();
+        $spreadsheet->removeSheetByIndex(0);
+        $spreadsheet->getDefaultStyle()->getFont()->setName('Arial')->setSize(10);
+
+        $groups = collect($report['groups']);
+
+        if ($groups->count() > 1) {
+            $this->buildAbsenceSummarySheet($spreadsheet, $report);
+        }
+
+        $usedTitles = ['ملخص'];
+        foreach ($groups as $group) {
+            $this->buildAbsenceGroupSheet(
+                $spreadsheet,
+                $report,
+                $group,
+                $this->makeUniqueSheetTitle($this->safeSheetTitle($group['name']), $usedTitles),
+            );
+        }
+
+        $spreadsheet->setActiveSheetIndex(0);
+
+        $fileName = sprintf(
+            'absence-report-%s-to-%s.xlsx',
+            $report['from']->format('Y-m-d'),
+            $report['to']->format('Y-m-d'),
+        );
+
+        return $this->downloadSpreadsheet($spreadsheet, $fileName, 'absence-report-');
+    }
+
+    private function buildAbsenceSummarySheet(Spreadsheet $spreadsheet, array $report): void
+    {
+        $sheet = $spreadsheet->createSheet();
+        $sheet->setTitle('ملخص');
+        $sheet->setRightToLeft(true);
+        $sheet->setShowGridlines(false);
+
+        $headers = ['#', 'الحلقة', 'الأستاذ', 'الطلاب', 'حصص مسجلة', 'الغياب', 'بعذر', 'بلا عذر', 'نسبة الغياب'];
+        $lastColumn = Coordinate::stringFromColumnIndex(count($headers));
+        $totals = $report['totals'];
+
+        $row = $this->writeAbsenceTitleBlock($sheet, $lastColumn, 'تقرير الغياب العام', [
+            'الفترة: '.$report['period_label'],
+            $report['scope_label'],
+        ]);
+
+        $kpis = [
+            ['عدد الطلاب', $totals['students']],
+            ['حصص مسجلة', $totals['records']],
+            ['مجموع الغياب', $totals['absent']],
+            ['غياب بعذر', $totals['justified']],
+            ['غياب بلا عذر', $totals['unjustified']],
+            ['نسبة الغياب', $totals['rate'] / 100],
+        ];
+        $sheet->fromArray($kpis, null, "B{$row}", true);
+        $kpiEnd = $row + count($kpis) - 1;
+        $sheet->getStyle("B{$row}:B{$kpiEnd}")->getFont()->getColor()->setRGB('4B5563');
+        $sheet->getStyle("C{$row}:C{$kpiEnd}")->getFont()->setBold(true)->setSize(12)->getColor()->setRGB(self::REPORT_INK);
+        $sheet->getStyle("C{$row}:C{$kpiEnd}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
+        $sheet->getStyle("C{$kpiEnd}")->getNumberFormat()->setFormatCode('0.0%');
+        $sheet->getStyle("B{$row}:C{$kpiEnd}")->getBorders()->getBottom()->setBorderStyle(Border::BORDER_HAIR)->getColor()->setRGB('D1D5DB');
+        $row = $kpiEnd + 2;
+
+        $groupRows = collect($report['groups'])
+            ->sortByDesc(fn (array $group) => $group['totals']['rate'])
+            ->values()
+            ->map(fn (array $group, int $index) => [
+                $index + 1,
+                $group['name'],
+                $group['teacher_name'],
+                count($group['students']),
+                $group['totals']['records'],
+                $group['totals']['absent'],
+                $group['totals']['justified'],
+                $group['totals']['unjustified'],
+                $group['totals']['rate'] / 100,
+            ])
+            ->all();
+        $row = $this->writeAbsenceTable($sheet, $row, 'الحلقات مرتبة حسب نسبة الغياب', $headers, $groupRows, [9]);
+
+        $teacherRows = collect($report['teachers'])
+            ->map(fn (array $teacher, int $index) => [
+                $index + 1,
+                $teacher['name'],
+                $teacher['groups'].' حلقة',
+                $teacher['students'],
+                $teacher['records'],
+                $teacher['absent'],
+                $teacher['justified'],
+                $teacher['unjustified'],
+                $teacher['rate'] / 100,
+            ])
+            ->all();
+        $row = $this->writeAbsenceTable($sheet, $row, 'الأساتذة مرتبون حسب نسبة الغياب في حلقاتهم', ['#', 'الأستاذ', 'الحلقات', 'الطلاب', 'حصص مسجلة', 'الغياب', 'بعذر', 'بلا عذر', 'نسبة الغياب'], $teacherRows, [9]);
+
+        $studentRows = collect($report['top_students'])
+            ->map(fn (array $student, int $index) => [
+                $index + 1,
+                $student['name'],
+                $student['group_name'],
+                $student['teacher_name'],
+                $student['records'],
+                $student['absent'],
+                $student['justified'],
+                $student['unjustified'],
+                $student['rate'] / 100,
+            ])
+            ->all();
+        $row = $this->writeAbsenceTable($sheet, $row, 'الطلاب الأكثر غياباً', ['#', 'الطالب', 'الحلقة', 'الأستاذ', 'حصص مسجلة', 'الغياب', 'بعذر', 'بلا عذر', 'نسبة الغياب'], $studentRows, [9]);
+
+        foreach ([5, 28, 22, 8, 11, 9, 9, 9, 11] as $index => $width) {
+            $sheet->getColumnDimension(Coordinate::stringFromColumnIndex($index + 1))->setWidth($width);
+        }
+
+        $this->applyAbsencePageSetup($sheet, PageSetup::ORIENTATION_PORTRAIT, "A1:{$lastColumn}".($row - 1));
+    }
+
+    private function buildAbsenceGroupSheet(Spreadsheet $spreadsheet, array $report, array $group, string $title): void
+    {
+        $sheet = $spreadsheet->createSheet();
+        $sheet->setTitle($title);
+        $sheet->setRightToLeft(true);
+        $sheet->setShowGridlines(false);
+
+        $columns = $group['columns'];
+        $isDaily = $report['is_daily'];
+        $firstDataColumn = 3;
+        $summaryHeaders = ['الغياب', 'بعذر', 'بلا عذر', 'نسبة الغياب'];
+        $columnCount = 2 + count($columns) + count($summaryHeaders);
+        $lastColumn = Coordinate::stringFromColumnIndex($columnCount);
+
+        $headerRow = $this->writeAbsenceTitleBlock($sheet, $lastColumn, 'سجل الغياب: '.$group['name'], array_filter([
+            'الأستاذ: '.$group['teacher_name'],
+            'الفترة: '.$report['period_label'],
+            $group['days_label'] ? 'أيام الحلقة: '.$group['days_label'] : null,
+        ]));
+
+        $headers = ['#', 'اسم الطالب'];
+        foreach ($columns as $column) {
+            $headers[] = $column['sub']."\n".$column['label'];
+        }
+        $sheet->fromArray([array_merge($headers, $summaryHeaders)], null, "A{$headerRow}");
+
+        $row = $headerRow + 1;
+        foreach ($group['students'] as $index => $student) {
+            $values = [$index + 1, $student['name']];
+            foreach ($columns as $column) {
+                $cell = $student['cells'][$column['key']];
+                $values[] = $isDaily ? $cell->getMarkSymbol() : ($cell['absent'] ?? null);
+            }
+            $values = array_merge($values, [$student['absent'], $student['justified'], $student['unjustified'], $student['rate'] / 100]);
+            $sheet->fromArray([$values], null, "A{$row}", true);
+
+            foreach ($columns as $offset => $column) {
+                $coordinate = Coordinate::stringFromColumnIndex($firstDataColumn + $offset).$row;
+                $cell = $student['cells'][$column['key']];
+                if ($isDaily) {
+                    $this->applyAbsenceMarkStyle($sheet, $coordinate, $cell);
+                } elseif (($cell['absent'] ?? 0) > 0) {
+                    $sheet->getStyle($coordinate)->applyFromArray([
+                        'font' => ['bold' => true, 'color' => ['rgb' => AttendanceStatus::ABSENT_UNJUSTIFIED->getExportFontColor()]],
+                        'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => AttendanceStatus::ABSENT_UNJUSTIFIED->getExportFillColor()]],
+                    ]);
+                }
+            }
+
+            if ($index % 2 === 1) {
+                $sheet->getStyle("A{$row}:B{$row}")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('F8FAFC');
+            }
+            $row++;
+        }
+
+        $totalsRow = $row;
+        $footer = ['', 'المجموع'];
+        foreach ($columns as $column) {
+            $footer[] = $column['absent'] ?: null;
+        }
+        $totals = $group['totals'];
+        $footer = array_merge($footer, [$totals['absent'], $totals['justified'], $totals['unjustified'], $totals['rate'] / 100]);
+        $sheet->fromArray([$footer], null, "A{$totalsRow}", true);
+
+        $tableRange = "A{$headerRow}:{$lastColumn}{$totalsRow}";
+        $sheet->getStyle($tableRange)->applyFromArray([
+            'borders' => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => '9CA3AF']]],
+            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+        ]);
+        $sheet->getStyle("A{$headerRow}:{$lastColumn}{$headerRow}")->applyFromArray([
+            'font' => ['bold' => true, 'size' => 9, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => self::REPORT_INK]],
+            'alignment' => ['wrapText' => true],
+        ]);
+        $sheet->getRowDimension($headerRow)->setRowHeight(32);
+        $sheet->getStyle("B".($headerRow + 1).":B{$totalsRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
+        $sheet->getStyle("A{$totalsRow}:{$lastColumn}{$totalsRow}")->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => self::REPORT_INK]],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => self::REPORT_SOFT]],
+            'borders' => ['top' => ['borderStyle' => Border::BORDER_MEDIUM, 'color' => ['rgb' => self::REPORT_INK]]],
+        ]);
+
+        $summaryStart = Coordinate::stringFromColumnIndex($firstDataColumn + count($columns));
+        $sheet->getStyle("{$summaryStart}".($headerRow + 1).":{$lastColumn}{$totalsRow}")->getFont()->setBold(true);
+        $sheet->getStyle("{$summaryStart}".($headerRow + 1).":{$summaryStart}{$totalsRow}")->getFont()->getColor()->setRGB(AttendanceStatus::ABSENT_UNJUSTIFIED->getExportFontColor());
+        $sheet->getStyle("{$lastColumn}".($headerRow + 1).":{$lastColumn}{$totalsRow}")->getNumberFormat()->setFormatCode('0%');
+        $sheet->getStyle("{$summaryStart}{$headerRow}:{$summaryStart}{$totalsRow}")->getBorders()->getRight()->setBorderStyle(Border::BORDER_MEDIUM)->getColor()->setRGB(self::REPORT_INK);
+
+        $sheet->getColumnDimension('A')->setWidth(4);
+        $sheet->getColumnDimension('B')->setWidth(28);
+        foreach (array_keys($columns) as $offset) {
+            $sheet->getColumnDimension(Coordinate::stringFromColumnIndex($firstDataColumn + $offset))->setWidth($isDaily ? 7 : 8);
+        }
+        foreach (range(0, count($summaryHeaders) - 1) as $offset) {
+            $sheet->getColumnDimension(Coordinate::stringFromColumnIndex($firstDataColumn + count($columns) + $offset))->setWidth(9);
+        }
+
+        $legendRow = $totalsRow + 2;
+        $sheet->mergeCells("A{$legendRow}:{$lastColumn}{$legendRow}");
+        $sheet->setCellValue("A{$legendRow}", $isDaily
+            ? 'الرموز:  ✓ حاضر   غ غائب بلا عذر   م غائب بعذر   الخانة الفارغة: لم يُسجَّل'
+            : 'كل خانة تبيّن عدد أيام الغياب في ذلك الشهر.');
+        $sheet->getStyle("A{$legendRow}")->getFont()->setSize(9)->getColor()->setRGB('4B5563');
+
+        $signatureRow = $legendRow + 2;
+        $half = (int) ceil($columnCount / 2);
+        $sheet->mergeCells("A{$signatureRow}:".Coordinate::stringFromColumnIndex($half).$signatureRow);
+        $sheet->mergeCells(Coordinate::stringFromColumnIndex($half + 1).$signatureRow.":{$lastColumn}{$signatureRow}");
+        $sheet->setCellValue("A{$signatureRow}", 'توقيع الأستاذ: ....................................');
+        $sheet->setCellValue(Coordinate::stringFromColumnIndex($half + 1).$signatureRow, 'توقيع الإدارة: ....................................');
+        $sheet->getStyle("A{$signatureRow}:{$lastColumn}{$signatureRow}")->getFont()->setBold(true)->getColor()->setRGB('374151');
+
+        $sheet->freezePane(Coordinate::stringFromColumnIndex($firstDataColumn).($headerRow + 1));
+        $this->applyAbsencePageSetup($sheet, PageSetup::ORIENTATION_LANDSCAPE, "A1:{$lastColumn}{$signatureRow}", $headerRow);
+    }
+
+    /**
+     * @param  array<int, string>  $subtitles
+     * @return int the first free row after the block
+     */
+    private function writeAbsenceTitleBlock($sheet, string $lastColumn, string $title, array $subtitles): int
+    {
+        $lines = [[self::REPORT_ORG_NAME, 11, '6B7280'], [$title, 16, self::REPORT_INK]];
+        foreach ($subtitles as $subtitle) {
+            $lines[] = [$subtitle, 10, '374151'];
+        }
+
+        foreach ($lines as $index => [$text, $size, $color]) {
+            $row = $index + 1;
+            $sheet->mergeCells("A{$row}:{$lastColumn}{$row}");
+            $sheet->setCellValue("A{$row}", $text);
+            $sheet->getStyle("A{$row}")->getFont()->setBold($index === 1)->setSize($size)->getColor()->setRGB($color);
+            $sheet->getStyle("A{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        }
+        $sheet->getRowDimension(2)->setRowHeight(26);
+
+        $lastRow = count($lines);
+        $sheet->getStyle("A{$lastRow}:{$lastColumn}{$lastRow}")->getBorders()->getBottom()
+            ->setBorderStyle(Border::BORDER_MEDIUM)->getColor()->setRGB(self::REPORT_INK);
+
+        return $lastRow + 2;
+    }
+
+    /**
+     * @param  array<int, string>  $headers
+     * @param  array<int, array<int, mixed>>  $rows
+     * @param  array<int, int>  $percentColumns  1-based column indexes holding fractions
+     * @return int the first free row after the table
+     */
+    private function writeAbsenceTable($sheet, int $row, string $title, array $headers, array $rows, array $percentColumns): int
+    {
+        $lastColumn = Coordinate::stringFromColumnIndex(count($headers));
+
+        $sheet->setCellValue("A{$row}", $title);
+        $sheet->getStyle("A{$row}")->getFont()->setBold(true)->setSize(12)->getColor()->setRGB(self::REPORT_INK);
+        $row++;
+
+        $sheet->fromArray([$headers], null, "A{$row}");
+        $sheet->getStyle("A{$row}:{$lastColumn}{$row}")->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => self::REPORT_INK]],
+        ]);
+        $headerRow = $row;
+
+        if ($rows === []) {
+            $rows = [array_pad(['', 'لا توجد بيانات في هذه الفترة.'], count($headers), '')];
+        }
+        $sheet->fromArray($rows, null, 'A'.($row + 1), true);
+        $lastRow = $row + count($rows);
+
+        $sheet->getStyle("A{$headerRow}:{$lastColumn}{$lastRow}")->applyFromArray([
+            'borders' => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => 'D1D5DB']]],
+            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+        ]);
+        $sheet->getStyle('B'.($headerRow + 1).":C{$lastRow}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
+        for ($stripe = $headerRow + 2; $stripe <= $lastRow; $stripe += 2) {
+            $sheet->getStyle("A{$stripe}:{$lastColumn}{$stripe}")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('F8FAFC');
+        }
+        foreach ($percentColumns as $percentColumn) {
+            $column = Coordinate::stringFromColumnIndex($percentColumn);
+            $sheet->getStyle("{$column}".($headerRow + 1).":{$column}{$lastRow}")->getNumberFormat()->setFormatCode('0.0%');
+            $sheet->getStyle("{$column}".($headerRow + 1).":{$column}{$lastRow}")->getFont()->setBold(true);
+        }
+
+        return $lastRow + 2;
+    }
+
+    private function applyAbsenceMarkStyle($sheet, string $coordinate, AttendanceStatus $status): void
+    {
+        if ($status === AttendanceStatus::UNMARKED) {
+            return;
+        }
+
+        $style = ['font' => ['bold' => true, 'color' => ['rgb' => $status->getExportFontColor()]]];
+        if ($status !== AttendanceStatus::PRESENT) {
+            $style['fill'] = ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $status->getExportFillColor()]];
+        }
+
+        $sheet->getStyle($coordinate)->applyFromArray($style);
+    }
+
+    private function applyAbsencePageSetup($sheet, string $orientation, string $printArea, ?int $repeatRow = null): void
+    {
+        $sheet->getPageSetup()
+            ->setPaperSize(PageSetup::PAPERSIZE_A4)
+            ->setOrientation($orientation)
+            ->setFitToWidth(1)
+            ->setFitToHeight(0)
+            ->setHorizontalCentered(true)
+            ->setPrintArea($printArea);
+
+        if ($repeatRow !== null) {
+            $sheet->getPageSetup()->setRowsToRepeatAtTopByStartAndEnd($repeatRow, $repeatRow);
+        }
+
+        $sheet->getPageMargins()->setTop(0.4)->setBottom(0.5)->setLeft(0.3)->setRight(0.3)->setHeader(0.2)->setFooter(0.25);
+        $sheet->getHeaderFooter()->setOddFooter('&C&8&P / &N');
+    }
+
+    private function downloadSpreadsheet(Spreadsheet $spreadsheet, string $fileName, string $tempPrefix): BinaryFileResponse
+    {
+        $tmpFile = tempnam(sys_get_temp_dir(), $tempPrefix);
+        (new Xlsx($spreadsheet))->save($tmpFile);
 
         return response()->download(
             $tmpFile,
@@ -215,11 +564,6 @@ class AttendanceExcelExportService
             ResponseHeaderBag::DISPOSITION_ATTACHMENT,
             $fileName
         );
-    }
-
-    public function validateOptions(array $options): void
-    {
-        $this->resolveDateRange($options['date_from'], $options['date_to']);
     }
 
     // ─── Date Helpers ──────────────────────────────────────────────────
@@ -998,18 +1342,7 @@ class AttendanceExcelExportService
 
     private function filterDatesForGroup(MemoGroup $group, Collection $dates): Collection
     {
-        $workingDays = collect($group->days ?? [])
-            ->filter()
-            ->map(fn ($day) => strtolower((string) $day))
-            ->values();
-
-        if ($workingDays->isEmpty()) {
-            return $dates->values();
-        }
-
-        return $dates
-            ->filter(fn (Carbon $date) => $workingDays->contains(strtolower($date->englishDayOfWeek)))
-            ->values();
+        return $group->workingDatesIn($dates);
     }
 
     private function filterAttendancesToDates(Collection $memorizers, Collection $dates): void

@@ -214,7 +214,7 @@ class GroupResource extends Resource
             ->withCount('memorizers');
 
         if (auth()->user()->isTeacher()) {
-            return $query->where('teacher_id', auth()->id());
+            return $query->ofTeacher(auth()->id());
         }
 
         return $query;

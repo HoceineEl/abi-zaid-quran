@@ -43,7 +43,6 @@ class AssociationPanelProvider extends PanelProvider
                 'primary' => Color::Emerald,
                 'indigo' => Color::Indigo,
             ])
-            ->topNavigation()
             ->font('Cairo')
             ->login(CustomLogin::class)
             ->viteTheme('resources/css/filament/association/theme.css')

@@ -96,6 +96,19 @@ enum AttendanceStatus: string implements HasColor, HasLabel, HasIcon
         };
     }
 
+    /**
+     * One-letter mark used in printed absence registers.
+     */
+    public function getMarkSymbol(): string
+    {
+        return match ($this) {
+            self::PRESENT => '✓',
+            self::ABSENT_JUSTIFIED => 'م',
+            self::ABSENT_UNJUSTIFIED => 'غ',
+            self::UNMARKED => '',
+        };
+    }
+
     // ─── Icons ─────────────────────────────────────────────────────────
 
     public function getIcon(): ?string
