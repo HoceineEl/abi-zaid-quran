@@ -357,12 +357,6 @@
                 shareContainer.appendChild(shareButton);
                 shareContainer.appendChild(closeButton);
                 document.body.appendChild(shareContainer);
-
-                setTimeout(() => {
-                    if (document.body.contains(shareContainer)) {
-                        shareContainer.remove();
-                    }
-                }, 60000);
             }
 
             // Single group export (existing behavior)

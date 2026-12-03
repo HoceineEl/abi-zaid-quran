@@ -124,10 +124,6 @@
                 shareContainer.appendChild(shareBtn);
                 shareContainer.appendChild(closeBtn);
                 document.body.appendChild(shareContainer);
-
-                setTimeout(() => {
-                    if (document.body.contains(shareContainer)) shareContainer.remove();
-                }, 60000);
             }
 
             Livewire.on('export-table', async (data) => {
