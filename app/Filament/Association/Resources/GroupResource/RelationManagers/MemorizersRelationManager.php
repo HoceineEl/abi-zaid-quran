@@ -4,6 +4,7 @@ namespace App\Filament\Association\Resources\GroupResource\RelationManagers;
 
 use App\Enums\MemorizationScore;
 use App\Filament\Actions\Attendance\SendWhatsAppAction;
+use App\Filament\Association\Actions\SendPaymentReminderAction;
 use App\Filament\Association\Resources\MemorizerResource;
 use App\Models\Attendance;
 use App\Models\Memorizer;
@@ -157,25 +158,7 @@ class MemorizersRelationManager extends RelationManager
 
                 ]),
 
-                Action::make('send_payment_reminders')
-                    ->tooltip('إرسال تذكير بالدفع')
-                    ->iconButton()
-                    ->icon('heroicon-o-chat-bubble-left-ellipsis')
-                    ->hidden(function (Memorizer $record) {
-                        // Skip if no phone number available
-                        if (!$record->phone && !$record->guardian?->phone) {
-                            return true;
-                        }
-
-                        // Skip if student has already paid this month
-                        if ($record->has_payment_this_month) {
-                            return true;
-                        }
-                    })
-                    ->url(function (Memorizer $record) {
-
-                        return MemorizerResource::getWhatsAppUrl($record);
-                    }, true),
+                SendPaymentReminderAction::make(),
 
             ], ActionsPosition::BeforeColumns)
             ->bulkActions([

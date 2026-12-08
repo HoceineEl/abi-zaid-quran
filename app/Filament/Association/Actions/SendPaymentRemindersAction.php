@@ -7,6 +7,7 @@ use App\Helpers\PhoneHelper;
 use App\Jobs\SendWhatsAppMessageJob;
 use App\Models\Memorizer;
 use App\Models\ReminderLog;
+use App\Models\Setting;
 use App\Models\WhatsAppMessageHistory;
 use App\Models\WhatsAppSession;
 use Carbon\Carbon;
@@ -18,19 +19,6 @@ use Illuminate\Support\Collection;
 
 class SendPaymentRemindersAction extends Action
 {
-    public const DEFAULT_TEMPLATE = <<<'MSG'
-السلام عليكم ورحمة الله وبركاته 🌙
-
-وليّ أمر الطالب/الطالبة *{student_name}* الكريم/الكريمة،
-
-تُذكِّركم إدارة جمعية ابن أبي زيد القيرواني (دار القرآن الكريم) بأن اشتراك شهر *{month}* للطالب/الطالبة *{student_name}* من مجموعة {group_name} لم يُسدَّد بعد.
-
-نأمل منكم المبادرة إلى تسديده في أقرب وقت ممكن، وجزاكم الله خيرًا على حرصكم ومتابعتكم.
-
-مع خالص التقدير والاحترام،
-🕌 إدارة جمعية ابن أبي زيد القيرواني
-MSG;
-
     public static function getDefaultName(): ?string
     {
         return 'bulk_payment_reminders';
@@ -64,9 +52,6 @@ MSG;
 
     public static function buildForm(): array
     {
-        $session = WhatsAppSession::getUserSession(auth()->id());
-        $savedTemplate = $session?->payment_reminder_template ?? self::DEFAULT_TEMPLATE;
-
         return [
             Select::make('year')
                 ->label('السنة')
@@ -91,8 +76,8 @@ MSG;
                 ->label('نص الرسالة')
                 ->rows(10)
                 ->required()
-                ->hint('المتغيرات المتاحة: {student_name} و {group_name} و {month}')
-                ->default($savedTemplate),
+                ->hint('المتغيرات المتاحة: {student_name} و {months} و {group_name}')
+                ->default(fn (): string => Memorizer::paymentReminderTemplate()),
         ];
     }
 
@@ -114,8 +99,7 @@ MSG;
         $month = (int) $data['month'];
         $template = $data['message_template'];
 
-        // Persist the edited template so it reloads next time.
-        $session->update(['payment_reminder_template' => $template]);
+        Setting::set(Setting::PAYMENT_REMINDER_TEMPLATE, $template);
 
         $memorizers = Memorizer::notExempt()
             ->unpaidForMonth($year, $month)
@@ -176,7 +160,7 @@ MSG;
                 continue;
             }
 
-            $message = self::renderTemplate($template, $memorizer, $monthLabel);
+            $message = $memorizer->renderPaymentReminder($template, $memorizer->unpaidMonthsLabel() ?? $monthLabel);
             $isParent = ! $memorizer->phone && (bool) $memorizer->guardian?->phone;
 
             // Create ReminderLog synchronously so the row turns yellow immediately on refresh.
@@ -218,14 +202,5 @@ MSG;
         }
 
         return [$queued, $skipped];
-    }
-
-    protected static function renderTemplate(string $template, Memorizer $memorizer, string $monthLabel): string
-    {
-        return str_replace(
-            ['{student_name}', '{group_name}', '{month}'],
-            [$memorizer->name, $memorizer->group?->name ?? '—', $monthLabel],
-            $template,
-        );
     }
 }

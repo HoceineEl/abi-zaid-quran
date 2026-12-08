@@ -4,6 +4,10 @@ namespace App\Models;
 
 use App\Enums\SchoolLevel;
 use App\Enums\WhatsAppMessageStatus;
+use App\Filament\Association\Pages\MonthlyPaymentsTracker;
+use App\Services\AbsenceReportService;
+use Carbon\Carbon;
+use Carbon\CarbonPeriod;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -16,6 +20,18 @@ use Illuminate\Database\Eloquent\Relations\HasOneThrough;
 class Memorizer extends Model
 {
     use HasFactory;
+
+    public const DEFAULT_PAYMENT_REMINDER_TEMPLATE = <<<'MSG'
+السلام عليكم ورحمة الله وبركاته 🌿
+
+نرجو أن تكونوا بخير وعافية.
+نذكّركم بلطف بأن الواجب الشهري لـ *{student_name}* عن {months} لم يُؤدَّ بعد.
+
+إن كنتم قد أدّيتموه فجزاكم الله خيرًا، ونعتذر عن الإزعاج.
+شكرًا لحرصكم على تحفيظ أبنائكم كتاب الله، وبارك الله فيكم 🤍
+
+إدارة جمعية ابن أبي زيد القيرواني
+MSG;
 
     protected $fillable = [
         'name',
@@ -317,6 +333,64 @@ class Memorizer extends Model
     public function guardian(): BelongsTo
     {
         return $this->belongsTo(Guardian::class);
+    }
+
+    public static function paymentReminderTemplate(): string
+    {
+        return Setting::get(Setting::PAYMENT_REMINDER_TEMPLATE) ?: self::DEFAULT_PAYMENT_REMINDER_TEMPLATE;
+    }
+
+    /** @return array<int, Carbon> */
+    public function unpaidMonthsThisSchoolYear(): array
+    {
+        return once(function (): array {
+            if ($this->exempt) {
+                return [];
+            }
+
+            $schoolYearStart = Carbon::create(AbsenceReportService::currentSchoolYear(), 9, 1);
+            $from = $this->created_at?->copy()->startOfMonth()->max($schoolYearStart) ?? $schoolYearStart;
+
+            $paidMonths = $this->payments()
+                ->monthly()
+                ->where('payment_date', '>=', $from)
+                ->pluck('payment_date')
+                ->map(fn ($date): string => Carbon::parse($date)->format('Y-m'))
+                ->all();
+
+            return collect(CarbonPeriod::create($from, '1 month', now()->startOfMonth()))
+                ->reject(fn (Carbon $month): bool => in_array($month->format('Y-m'), $paidMonths, true))
+                ->values()
+                ->all();
+        });
+    }
+
+    public function unpaidMonthsLabel(): ?string
+    {
+        $months = collect($this->unpaidMonthsThisSchoolYear())
+            ->map(fn (Carbon $month): string => MonthlyPaymentsTracker::ARABIC_MONTHS[$month->month]);
+
+        return match ($months->count()) {
+            0 => null,
+            1 => "شهر {$months->first()}",
+            default => 'أشهر '.$months->join('، ', ' و'),
+        };
+    }
+
+    public function renderPaymentReminder(string $template, string $monthsLabel): string
+    {
+        return str_replace(
+            ['{student_name}', '{months}', '{month}', '{group_name}'],
+            [$this->name, $monthsLabel, $monthsLabel, $this->group?->name ?? ''],
+            $template,
+        );
+    }
+
+    public function paymentReminderMessage(): ?string
+    {
+        $monthsLabel = $this->unpaidMonthsLabel();
+
+        return $monthsLabel ? $this->renderPaymentReminder(self::paymentReminderTemplate(), $monthsLabel) : null;
     }
 
     public function getMessageToSend(string $messageType): string

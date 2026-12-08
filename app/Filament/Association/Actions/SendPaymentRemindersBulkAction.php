@@ -3,6 +3,7 @@
 namespace App\Filament\Association\Actions;
 
 use App\Models\Memorizer;
+use App\Models\Setting;
 use App\Models\WhatsAppSession;
 use Carbon\Carbon;
 use Filament\Notifications\Notification;
@@ -51,7 +52,7 @@ class SendPaymentRemindersBulkAction extends BulkAction
         $month = (int) $data['month'];
         $template = $data['message_template'];
 
-        $session->update(['payment_reminder_template' => $template]);
+        Setting::set(Setting::PAYMENT_REMINDER_TEMPLATE, $template);
 
         // Filter selected records: only non-exempt, unpaid for the chosen month
         $memorizers = $records

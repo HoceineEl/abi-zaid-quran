@@ -6,6 +6,7 @@ use App\Enums\SchoolLevel;
 use App\Exports\MemorizersFilteredExport;
 use App\Exports\RegistrationImportFailuresExport;
 use App\Exports\YearlyPaymentExport;
+use App\Filament\Association\Actions\SendPaymentReminderAction;
 use App\Filament\Association\Actions\SendPaymentRemindersAction;
 use App\Filament\Association\Actions\SendPaymentRemindersBulkAction;
 use App\Filament\Association\Resources\GroupResource\RelationManagers\MemorizersRelationManager;
@@ -556,11 +557,7 @@ class MemorizerResource extends Resource
                             echo $mpdf->Output('', 'S');
                         }, "badge_{$record->id}.pdf");
                     }),
-                Action::make('send_payment_reminders')
-                    ->tooltip('إرسال تذكير بالدفع')
-                    ->iconButton()
-                    ->icon('heroicon-o-chat-bubble-left-ellipsis')
-                    ->url(fn (Memorizer $record) => self::getWhatsAppUrl($record), true),
+                SendPaymentReminderAction::make(),
                 Action::make('view_messages')
                     ->tooltip('سجل الرسائل')
                     ->iconButton()
@@ -818,40 +815,5 @@ class MemorizerResource extends Resource
             'index' => Pages\ListMemorizers::route('/'),
             'create' => Pages\CreateMemorizer::route('/create'),
         ];
-    }
-
-    public static function getWhatsAppUrl(Memorizer $record)
-    {
-        // Determine if we should contact parent or student
-        $isParent = ! $record->phone && $record->guardian?->phone;
-        $phone = $isParent ? $record->guardian?->phone : $record->phone;
-
-        // Return null if no phone number available
-        if (! $phone) {
-            return null;
-        }
-
-        // Format phone number
-        $phone = preg_replace('/[^0-9]/', '', $phone);
-        if (strlen($phone) === 9 && in_array(substr($phone, 0, 1), ['6', '7'])) {
-            $phone = '+212'.$phone;
-        } elseif (strlen($phone) === 10 && in_array(substr($phone, 0, 2), ['06', '07'])) {
-            $phone = '+212'.substr($phone, 1);
-        } elseif (strlen($phone) === 12 && substr($phone, 0, 3) === '212') {
-            $phone = '+'.$phone;
-        }
-
-        $message = <<<'MSG'
-        السلام عليكم ورحمة الله وبركاته 
-        معكم إدارة جمعية بن ابي زيد القرواني  (دار القرآن الكريم)
-        نذكركم بأداء الواجب الشهري 
-        ولكم جزيل الشكر
-        MSG;
-
-        return $phone ? route('memorizer-whatsapp', [
-            'number' => $phone,
-            'message' => $message,
-            'memorizer_id' => $record->id,
-        ]) : null;
     }
 }
