@@ -2,6 +2,12 @@
     /** @var \Illuminate\Support\Collection $payments */
 @endphp
 
+@if ($payments->every->is_exempt)
+    <div class="flex items-center gap-2 rounded-lg bg-gray-100 p-3 text-gray-700 dark:bg-white/5 dark:text-gray-300">
+        <x-filament::icon icon="heroicon-o-minus-circle" class="h-5 w-5" />
+        <span class="font-semibold">معفى من {{ $month['label'] }}</span>
+    </div>
+@else
 <div class="space-y-3 text-sm">
     <div class="flex items-center gap-2 rounded-lg bg-success-50 p-3 text-success-700 dark:bg-success-500/10 dark:text-success-400">
         <x-filament::icon icon="heroicon-s-check-circle" class="h-5 w-5" />
@@ -35,3 +41,4 @@
         </table>
     </div>
 </div>
+@endif

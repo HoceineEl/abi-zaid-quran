@@ -239,7 +239,7 @@ class MemorizerResource extends Resource
                     ->copyMessageDuration(1500)
                     ->extraCellAttributes(['dir' => 'ltr'])
                     ->alignRight()
-                    ->sortable(false)
+                    ->sortable(query: fn (Builder $query, string $direction): Builder => $query->orderByPhone($direction))
                     ->label('الهاتف')
                     ->html()
                     ->description(fn ($record) => $record->city),
@@ -633,6 +633,16 @@ class MemorizerResource extends Resource
                     ->relationship('group', 'name')
                     ->multiple()
                     ->preload(),
+
+                Tables\Filters\TernaryFilter::make('has_phone')
+                    ->label('رقم الهاتف')
+                    ->placeholder('الكل')
+                    ->trueLabel('لديه رقم هاتف')
+                    ->falseLabel('بدون رقم هاتف')
+                    ->queries(
+                        true: fn (Builder $query): Builder => $query->withPhone(),
+                        false: fn (Builder $query): Builder => $query->withoutPhone(),
+                    ),
 
                 Tables\Filters\SelectFilter::make('teacher_id')
                     ->label('المعلم')

@@ -3,6 +3,8 @@
 namespace App\Filament\Association\Pages;
 
 use App\Enums\PaymentType;
+use App\Exports\UnpaidMemorizersExport;
+use App\Filament\Association\Actions\SendPaymentRemindersBulkAction;
 use App\Models\Memorizer;
 use App\Models\Payment;
 use Carbon\Carbon;
@@ -13,6 +15,8 @@ use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
+use Filament\Forms\Get;
 use Filament\Notifications\Actions\Action as NotificationAction;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
@@ -29,6 +33,7 @@ use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Maatwebsite\Excel\Facades\Excel;
 
 class MonthlyPaymentsTracker extends Page implements HasTable
 {
@@ -334,11 +339,15 @@ class MonthlyPaymentsTracker extends Page implements HasTable
                                 ->whereMonth('payment_date', now()->month)),
                     ),
             ])
+            ->headerActions([
+                $this->exportUnpaidAction($months),
+            ])
             ->bulkActions([
                 $this->familyPaymentBulkAction($months),
+                SendPaymentRemindersBulkAction::make(),
             ])
             ->striped()
-            ->paginated([25, 50, 100])
+            ->paginated([25, 50, 100, 'all'])
             ->defaultPaginationPageOption(50)
             ->emptyStateHeading('لا يوجد طلاب')
             ->emptyStateIcon('heroicon-o-user-group');
@@ -380,7 +389,13 @@ class MonthlyPaymentsTracker extends Page implements HasTable
             return 'exempt';
         }
 
-        return $this->paymentsFor($record, $month)->isNotEmpty() ? 'paid' : 'unpaid';
+        $payments = $this->paymentsFor($record, $month);
+
+        return match (true) {
+            $payments->isEmpty() => 'unpaid',
+            $payments->every->is_exempt => 'exempt',
+            default => 'paid',
+        };
     }
 
     /**
@@ -396,6 +411,10 @@ class MonthlyPaymentsTracker extends Page implements HasTable
 
         if ($payments->isEmpty()) {
             return $month['label'].' — غير مدفوع';
+        }
+
+        if ($payments->every->is_exempt) {
+            return $month['label'].' — معفى';
         }
 
         return $month['label'].' — '.number_format((float) $payments->sum('amount')).' د.م';
@@ -545,14 +564,20 @@ class MonthlyPaymentsTracker extends Page implements HasTable
                         ->content($month['type'] === PaymentType::MONTHLY
                             ? 'سجّل دفعة الشهر ثم اطبع الإيصال.'
                             : 'سجّل '.$month['type']->getLabel().' ثم اطبع الإيصال.'),
+                    Toggle::make('is_exempt')
+                        ->label('معفى من هذا الواجب')
+                        ->helperText('يظهر رماديًا ولا يُحسب ضمن غير المؤدين.')
+                        ->live(),
                     TextInput::make('amount')
                         ->label('المبلغ (درهم)')
                         ->numeric()
                         ->minValue(0)
-                        ->required(),
+                        ->required(fn (Get $get): bool => ! $get('is_exempt'))
+                        ->hidden(fn (Get $get): bool => (bool) $get('is_exempt')),
                     DatePicker::make('payment_date')
                         ->label('تاريخ الدفع')
-                        ->required(),
+                        ->required()
+                        ->hidden(fn (Get $get): bool => (bool) $get('is_exempt')),
                 ];
             })
             ->modalContent(function (Memorizer $record) use ($month) {
@@ -577,24 +602,27 @@ class MonthlyPaymentsTracker extends Page implements HasTable
                     return [];
                 }
 
+                $isExempt = $payments->every->is_exempt;
+
                 return [
                     Action::make('print_'.$month['key'])
+                        ->hidden($isExempt)
                         ->label('طباعة الإيصال')
                         ->icon('heroicon-o-printer')
                         ->color('gray')
                         ->url(route('payments.receipt', ['payments' => $payments->pluck('id')->join(',')]), shouldOpenInNewTab: true),
 
                     Action::make('delete_'.$month['key'])
-                        ->label('حذف الدفعة')
+                        ->label($isExempt ? 'إلغاء الإعفاء' : 'حذف الدفعة')
                         ->icon('heroicon-o-trash')
                         ->color('danger')
                         ->requiresConfirmation()
-                        ->modalHeading('حذف الدفعة')
-                        ->action(function () use ($record, $month): void {
+                        ->modalHeading($isExempt ? 'إلغاء الإعفاء' : 'حذف الدفعة')
+                        ->action(function () use ($record, $month, $isExempt): void {
                             $this->paymentsFor($record, $month)->each->delete();
 
                             Notification::make()
-                                ->title('تم حذف الدفعة')
+                                ->title($isExempt ? 'تم إلغاء الإعفاء' : 'تم حذف الدفعة')
                                 ->success()
                                 ->send();
                         })
@@ -603,6 +631,22 @@ class MonthlyPaymentsTracker extends Page implements HasTable
             })
             ->action(function (Memorizer $record, array $data) use ($month): void {
                 if ($this->paymentsFor($record, $month)->isNotEmpty()) {
+                    return;
+                }
+
+                if ($data['is_exempt'] ?? false) {
+                    $record->payments()->create([
+                        'type' => $month['type'],
+                        'amount' => 0,
+                        'is_exempt' => true,
+                        'payment_date' => $this->paymentDateFor($month),
+                    ]);
+
+                    Notification::make()
+                        ->title('تم تسجيل الإعفاء')
+                        ->success()
+                        ->send();
+
                     return;
                 }
 
@@ -616,6 +660,59 @@ class MonthlyPaymentsTracker extends Page implements HasTable
                     'تم تسجيل الدفعة بنجاح',
                     route('payments.receipt', ['payments' => $payment->id]),
                 );
+            });
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $months
+     */
+    protected function exportUnpaidAction(array $months): Action
+    {
+        $slots = collect($this->paymentSlots($months))->keyBy('key');
+        $defaultKey = $slots->has(now()->format('Y-m')) ? now()->format('Y-m') : $slots->keys()->first();
+
+        return Action::make('export_unpaid')
+            ->label('تصدير غير المؤدين Excel')
+            ->icon('heroicon-o-arrow-down-tray')
+            ->color('success')
+            ->modalHeading('تصدير الطلاب غير المؤدين')
+            ->modalDescription('لائحة بأسماء الطلاب الذين لم يؤدوا الواجب المختار وأرقام هواتفهم، حسب الفلاتر والبحث المطبقين.')
+            ->modalSubmitActionLabel('تصدير')
+            ->modalWidth('md')
+            ->form([
+                Select::make('slot')
+                    ->label('الشهر أو الواجب')
+                    ->options($slots->map(fn (array $slot): string => $slot['label'])->all())
+                    ->default($defaultKey)
+                    ->required()
+                    ->native(false),
+            ])
+            ->action(function (array $data) use ($slots) {
+                $slot = $slots->get($data['slot']);
+                [$schoolYearStart, $schoolYearEnd] = $this->schoolYearBounds();
+
+                $query = $this->getFilteredSortedTableQuery()
+                    ->notExempt()
+                    ->whereDoesntHave('payments', fn (Builder $query) => $query
+                        ->ofType($slot['type'])
+                        ->when(
+                            $slot['month'] === null,
+                            fn (Builder $query) => $query->whereBetween('payment_date', [$schoolYearStart, $schoolYearEnd]),
+                            fn (Builder $query) => $query->whereYear('payment_date', $slot['year'])->whereMonth('payment_date', $slot['month']),
+                        ));
+
+                if (! $query->clone()->exists()) {
+                    Notification::make()
+                        ->title('لا يوجد طلاب غير مؤدين لهذا الواجب')
+                        ->success()
+                        ->send();
+
+                    return null;
+                }
+
+                $heading = 'غير المؤدين — '.$slot['label'];
+
+                return Excel::download(new UnpaidMemorizersExport($query, $heading), $heading.'.xlsx');
             });
     }
 

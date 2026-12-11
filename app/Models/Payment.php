@@ -14,6 +14,7 @@ class Payment extends Model
 
     protected $casts = [
         'payment_date' => 'date',
+        'is_exempt' => 'boolean',
         'type' => PaymentType::class,
     ];
 

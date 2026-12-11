@@ -84,6 +84,32 @@ MSG;
         return $query->where('exempt', false);
     }
 
+    public function scopeWithPhone(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $query) => $query
+            ->where('phone', '!=', '')
+            ->orWhereHas('guardian', fn (Builder $query) => $query->where('phone', '!=', '')));
+    }
+
+    public function scopeWithoutPhone(Builder $query): Builder
+    {
+        return $query
+            ->where(fn (Builder $query) => $query->whereNull('phone')->orWhere('phone', ''))
+            ->where(fn (Builder $query) => $query
+                ->whereDoesntHave('guardian')
+                ->orWhereHas('guardian', fn (Builder $query) => $query->whereNull('phone')->orWhere('phone', '')));
+    }
+
+    public function scopeOrderByPhone(Builder $query, string $direction = 'asc'): Builder
+    {
+        $phone = "COALESCE(NULLIF(memorizers.phone, ''), (SELECT NULLIF(guardians.phone, '') FROM guardians WHERE guardians.id = memorizers.guardian_id))";
+        $direction = $direction === 'desc' ? 'desc' : 'asc';
+
+        return $query
+            ->orderByRaw("{$phone} IS NULL ".($direction === 'asc' ? 'desc' : 'asc'))
+            ->orderByRaw("{$phone} {$direction}");
+    }
+
     public function scopeWithoutGroup(Builder $query): Builder
     {
         return $query->whereNull('memo_group_id');
