@@ -31,7 +31,7 @@ class AttendanceReportService
             'html' => $html,
             'groupName' => $group->name,
             'presencePercentage' => $presencePercentage,
-            'dateRange' => 'آخر 30 يوم',
+            'dateRange' => 'المواظبة: آخر 30 حصة',
             'showAttendanceRemark' => true,
         ];
     }
@@ -43,7 +43,7 @@ class AttendanceReportService
         }
 
         $todayProgress = $student->today_progress;
-        return !($todayProgress && $todayProgress->status === 'absent' && $todayProgress->with_reason === true);
+        return !($todayProgress && $todayProgress->status === 'absent' && (bool) $todayProgress->with_reason);
     }
 
     private static function calculatePresencePercentage(Collection $countableStudents): int

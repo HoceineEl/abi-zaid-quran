@@ -282,7 +282,7 @@
                             $attendanceRemark = $student->attendanceRemark;
                         @endphp
                         <tr>
-                            <td class="index-column">{{ $pageIndex * 25 + $index + 1 }}</td>
+                            <td class="index-column">{{ $pageIndex * 50 + $loop->iteration }}</td>
                             <td>
                                 <span class="student-name {{ $status }}">{{ $student->name }}</span>
                             </td>

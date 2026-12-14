@@ -1250,29 +1250,18 @@ MSG;
             ->with(['today_progress' => function ($query) use ($date) {
                 $query->where('date', $date);
             }])
-            ->with(['progresses' => function ($query) {
-                $query->latest('date')->limit(30);
+            ->with(['progresses' => function ($query) use ($date) {
+                $query->whereNotNull('status')->where('date', '<=', $date)->latest('date')->limit(30);
             }])
             ->get();
 
         $presentStudents = $students->filter(fn ($student) => $student->attendance_count > 0);
-        $absentStudents = $students->filter(fn ($student) => self::isAbsentWithoutReason($student, $date));
+        $absentStudents = $students->reject(fn ($student) => $student->attendance_count > 0);
 
         $sortedPresent = self::sortByAttendanceRemark($presentStudents);
         $sortedAbsent = self::sortByAttendanceRemark($absentStudents);
 
         return $sortedPresent->concat($sortedAbsent);
-    }
-
-    private static function isAbsentWithoutReason(Student $student, string $date): bool
-    {
-        if ($student->attendance_count > 0) {
-            return false;
-        }
-
-        $todayProgress = $student->progresses->where('date', $date)->first();
-
-        return ! ($todayProgress && $todayProgress->status === 'absent' && $todayProgress->with_reason === true);
     }
 
     private static function sortByAttendanceRemark($students)

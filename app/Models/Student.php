@@ -133,8 +133,8 @@ class Student extends Model
         return Attribute::make(
             get: function () {
                 $recentProgresses = $this->relationLoaded('progresses')
-                    ? $this->progresses->sortByDesc('date')->take(30)
-                    : $this->progresses()->latest('date')->limit(30)->get();
+                    ? $this->progresses->whereNotNull('status')->sortByDesc('date')->take(30)
+                    : $this->progresses()->whereNotNull('status')->latest('date')->limit(30)->get();
 
                 $absenceCount = $recentProgresses
                     ->where('status', 'absent')
@@ -142,6 +142,7 @@ class Student extends Model
                     ->count();
 
                 return match (true) {
+                    $recentProgresses->isEmpty() => ['label' => 'جديد', 'days' => 0, 'color' => '#6c757d'],
                     $absenceCount === 0 => ['label' => 'ممتاز', 'days' => $absenceCount, 'color' => '#28a745'],
                     $absenceCount <= 3 => ['label' => 'جيد', 'days' => $absenceCount, 'color' => '#5cb85c'],
                     $absenceCount <= 5 => ['label' => 'حسن', 'days' => $absenceCount, 'color' => '#8fd19e'],
