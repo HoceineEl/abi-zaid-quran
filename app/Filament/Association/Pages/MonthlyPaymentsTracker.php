@@ -712,7 +712,7 @@ class MonthlyPaymentsTracker extends Page implements HasTable
 
                 $heading = 'غير المؤدين — '.$slot['label'];
 
-                return Excel::download(new UnpaidMemorizersExport($query, $heading), $heading.'.xlsx');
+                return Excel::download(new UnpaidMemorizersExport($query, $heading), str_replace(['/', '\\'], '-', $heading).'.xlsx');
             });
     }
 
