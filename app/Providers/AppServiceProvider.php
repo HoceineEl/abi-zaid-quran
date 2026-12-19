@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\ServiceProvider;
 use LaravelPWA\Services\ManifestService;
+use Opcodes\LogViewer\Facades\LogViewer;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -49,5 +50,7 @@ class AppServiceProvider extends ServiceProvider
         DB::prohibitDestructiveCommands(app()->environment('production'));
 
         Model::unguard();
+
+        LogViewer::auth(fn ($request): bool => (bool) $request->user()?->isAdministrator());
     }
 }
