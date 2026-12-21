@@ -212,7 +212,11 @@ MSG;
     {
         return $query->where(fn (Builder $query) => $query
             ->whereRelation('teacher', 'sex', $sex)
-            ->orWhere(fn (Builder $query) => $query->withoutGroup()->where('sex', $sex)));
+            ->orWhere(fn (Builder $query) => $query
+                ->whereDoesntHave('teacher', fn (Builder $query) => $query->whereNotNull('sex'))
+                ->where(fn (Builder $query) => $query
+                    ->where('memorizers.sex', $sex)
+                    ->when($sex === 'male', fn (Builder $query) => $query->orWhereNull('memorizers.sex')))));
     }
 
     public function scopeAttendedSummerSession(Builder $query, bool $attended = true): Builder

@@ -73,6 +73,6 @@ class ListMemorizers extends ListRecords
 
     public function getDefaultActiveTab(): string|int|null
     {
-        return 'males';
+        return 'all';
     }
 }

@@ -802,6 +802,7 @@ class MemorizerResource extends Resource
                         );
                     }),
             ])
+            ->paginated([10, 25, 50, 100])
             ->modifyQueryUsing(function (Builder $query) {
                 $query
                     ->with(['group:id,name', 'round:id,name', 'guardian:id,name,phone', 'payments:id,memorizer_id,payment_date', 'reminderLogs:id,memorizer_id,created_at']);

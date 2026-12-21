@@ -676,41 +676,45 @@ class MonthlyPaymentsTracker extends Page implements HasTable
             ->icon('heroicon-o-arrow-down-tray')
             ->color('success')
             ->modalHeading('تصدير الطلاب غير المؤدين')
-            ->modalDescription('لائحة بأسماء الطلاب الذين لم يؤدوا الواجب المختار وأرقام هواتفهم، حسب الفلاتر والبحث المطبقين.')
+            ->modalDescription('لائحة بأسماء الطلاب الذين لم يؤدوا أيًّا من الواجبات المختارة وأرقام هواتفهم، حسب الفلاتر والبحث المطبقين.')
             ->modalSubmitActionLabel('تصدير')
             ->modalWidth('md')
             ->form([
-                Select::make('slot')
-                    ->label('الشهر أو الواجب')
+                Select::make('slots')
+                    ->label('الأشهر أو الواجبات')
+                    ->helperText('اختر شهرًا أو أكثر، وستضم اللائحة من لم يؤدِّ أيًّا منها.')
                     ->options($slots->map(fn (array $slot): string => $slot['label'])->all())
-                    ->default($defaultKey)
+                    ->default([$defaultKey])
+                    ->multiple()
                     ->required()
                     ->native(false),
             ])
             ->action(function (array $data) use ($slots) {
-                $slot = $slots->get($data['slot']);
+                $selectedSlots = $slots->only($data['slots']);
                 [$schoolYearStart, $schoolYearEnd] = $this->schoolYearBounds();
 
-                $query = $this->getFilteredSortedTableQuery()
-                    ->notExempt()
-                    ->whereDoesntHave('payments', fn (Builder $query) => $query
+                $query = $this->getFilteredSortedTableQuery()->notExempt();
+
+                foreach ($selectedSlots as $slot) {
+                    $query->whereDoesntHave('payments', fn (Builder $query) => $query
                         ->ofType($slot['type'])
                         ->when(
                             $slot['month'] === null,
                             fn (Builder $query) => $query->whereBetween('payment_date', [$schoolYearStart, $schoolYearEnd]),
                             fn (Builder $query) => $query->whereYear('payment_date', $slot['year'])->whereMonth('payment_date', $slot['month']),
                         ));
+                }
 
                 if (! $query->clone()->exists()) {
                     Notification::make()
-                        ->title('لا يوجد طلاب غير مؤدين لهذا الواجب')
+                        ->title('لا يوجد طالب لم يؤدِّ أيًّا من الواجبات المختارة')
                         ->success()
                         ->send();
 
                     return null;
                 }
 
-                $heading = 'غير المؤدين — '.$slot['label'];
+                $heading = 'غير المؤدين — '.$selectedSlots->pluck('label')->join('، ', ' و');
 
                 return Excel::download(new UnpaidMemorizersExport($query, $heading), str_replace(['/', '\\'], '-', $heading).'.xlsx');
             });
