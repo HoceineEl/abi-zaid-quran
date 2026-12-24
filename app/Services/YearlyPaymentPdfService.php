@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Memorizer;
+use App\Models\Payment;
 use Carbon\Carbon;
 use Carbon\CarbonPeriod;
 use Mpdf\Config\ConfigVariables;
@@ -92,10 +93,9 @@ class YearlyPaymentPdfService
             $cells = [];
             $rowTotal = 0.0;
             $paidCount = 0;
+            $dueCount = count($months);
 
-            $byKey = $memorizer->payments
-                ->groupBy(fn ($p) => $p->payment_date->format('Y-m'))
-                ->map(fn ($payments) => (float) $payments->sum('amount'));
+            $byKey = $memorizer->payments->groupBy(fn ($p) => $p->payment_date->format('Y-m'));
 
             foreach ($months as $month) {
                 if ($memorizer->exempt) {
@@ -104,13 +104,16 @@ class YearlyPaymentPdfService
                     continue;
                 }
 
-                if ($byKey->has($month['key'])) {
-                    $amount = $byKey->get($month['key']);
-                    $cells[$month['key']] = ['type' => 'paid', 'amount' => $amount];
-                    $rowTotal += $amount;
+                $payments = $byKey->get($month['key'], collect());
+                $status = Payment::statusOf($payments);
+                $amount = (float) $payments->sum('amount');
+                $cells[$month['key']] = ['type' => $status, 'amount' => $amount];
+                $rowTotal += $amount;
+
+                if ($status === 'paid') {
                     $paidCount++;
-                } else {
-                    $cells[$month['key']] = ['type' => 'unpaid'];
+                } elseif ($status !== 'unpaid') {
+                    $dueCount--;
                 }
             }
 
@@ -123,7 +126,7 @@ class YearlyPaymentPdfService
                 'cells' => $cells,
                 'row_total' => $rowTotal,
                 'paid_count' => $paidCount,
-                'months_count' => count($months),
+                'months_count' => $dueCount,
             ];
         })->all();
     }

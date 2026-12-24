@@ -52,7 +52,11 @@
                 <x-filament::icon icon="heroicon-o-minus-circle" class="h-4 w-4 text-gray-400" />
                 معفى
             </span>
-            <span class="text-gray-400">انقر على خانة الشهر لتسجيل الدفع أو طباعة الإيصال.</span>
+            <span class="inline-flex items-center gap-1">
+                <x-filament::icon icon="heroicon-o-pause-circle" class="h-4 w-4 text-warning-500" />
+                انقطاع
+            </span>
+            <span class="text-gray-400">انقر على خانة الشهر لتسجيل الدفع أو الانقطاع أو طباعة الإيصال.</span>
         </div>
     </div>
 

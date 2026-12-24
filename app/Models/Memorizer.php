@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\PaymentType;
 use App\Enums\SchoolLevel;
 use App\Enums\WhatsAppMessageStatus;
 use App\Filament\Association\Pages\MonthlyPaymentsTracker;
@@ -263,10 +264,19 @@ MSG;
             get: fn () => cache()->remember(
                 $this->getPaymentCacheKey(),
                 now()->endOfMonth(),
-                fn () => $this->payments()->monthly()->whereYear('payment_date', now()->year)
+                fn () => $this->payments()->monthly()->notDropout()->whereYear('payment_date', now()->year)
                     ->whereMonth('payment_date', now()->month)
                     ->exists() || $this->exempt
             ),
+        );
+    }
+
+    public function hasDropoutThisMonth(): Attribute
+    {
+        return Attribute::make(
+            get: fn (): bool => Payment::statusOf($this->payments->filter(
+                fn (Payment $payment): bool => $payment->type === PaymentType::MONTHLY && $payment->payment_date->isCurrentMonth()
+            )) === 'dropout',
         );
     }
 

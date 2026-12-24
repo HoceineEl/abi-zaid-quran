@@ -93,7 +93,7 @@ class AbsenceReportService
     }
 
     /**
-     * @param  array{period?: string, date?: ?string, month?: ?string, school_year?: int|string|null, from?: ?string, to?: ?string, teacher_id?: int|string|null, group_id?: int|string|null}  $filters
+     * @param  array{period?: string, date?: ?string, month?: ?string, school_year?: int|string|null, from?: ?string, to?: ?string, teacher_id?: int|string|null, group_id?: int|string|null, memorizer_id?: int|string|null}  $filters
      */
     public function build(array $filters, ?User $viewer): array
     {
@@ -101,11 +101,17 @@ class AbsenceReportService
         $effectiveTo = $to->copy()->min(today());
         $isDaily = $from->diffInDays($to) < self::MAX_DAILY_COLUMNS_DAYS;
 
+        $memorizerId = filled($filters['memorizer_id'] ?? null) ? (int) $filters['memorizer_id'] : null;
+
         $groups = $this->groupsQuery($viewer, filled($filters['teacher_id'] ?? null) ? (int) $filters['teacher_id'] : null)
             ->when(filled($filters['group_id'] ?? null), fn (Builder $query) => $query->whereKey($filters['group_id']))
+            ->when($memorizerId, fn (Builder $query) => $query->whereRelation('memorizers', 'memorizers.id', $memorizerId))
             ->with([
                 'teacher:id,name',
-                'memorizers' => fn ($query) => $query->select('id', 'name', 'memo_group_id')->orderBy('name'),
+                'memorizers' => fn ($query) => $query
+                    ->select('id', 'name', 'memo_group_id')
+                    ->when($memorizerId, fn ($query) => $query->whereKey($memorizerId))
+                    ->orderBy('name'),
             ])
             ->get();
 
@@ -144,6 +150,10 @@ class AbsenceReportService
 
     private function scopeLabel(Collection $groups, array $filters): string
     {
+        if (filled($filters['memorizer_id'] ?? null) && $groups->isNotEmpty()) {
+            return 'الطالب: '.$groups->first()->memorizers->first()->name;
+        }
+
         if (filled($filters['group_id'] ?? null) && $groups->isNotEmpty()) {
             return 'الحلقة: '.$groups->first()->name;
         }

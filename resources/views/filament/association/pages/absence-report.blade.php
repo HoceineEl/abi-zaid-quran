@@ -75,6 +75,37 @@
             </div>
         </div>
 
+        @if ($this->studentMonths)
+            <section class="rounded-xl bg-white p-5 shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
+                <h3 class="text-base font-bold text-gray-900 dark:text-white">غياب الطالب حسب الأشهر</h3>
+                <p class="text-xs text-gray-500 dark:text-gray-400">اضغط على شهر لعرض أيام الغياب فيه.</p>
+                <div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+                    @foreach ($this->studentMonths as $month)
+                        @php $isSelected = $this->filters['period'] === 'month' && $this->filters['month'] === $month['key']; @endphp
+                        <button
+                            type="button"
+                            wire:key="student-month-{{ $month['key'] }}"
+                            wire:click="showMonth(@js($month['key']))"
+                            @class([
+                                'rounded-lg p-3 text-start ring-1 transition-colors hover:bg-gray-50 dark:hover:bg-white/5',
+                                'ring-2 ring-primary-600' => $isSelected,
+                                'ring-gray-200 dark:ring-white/10' => ! $isSelected,
+                            ])
+                        >
+                            <span class="block text-xs text-gray-500 dark:text-gray-400">{{ $month['label'] }}</span>
+                            @if ($month['records'] > 0)
+                                <span class="block text-2xl font-black tabular-nums {{ $month['absent'] > 0 ? 'text-danger-600 dark:text-danger-400' : 'text-primary-600 dark:text-primary-400' }}">{{ $month['absent'] }}</span>
+                                <span class="block text-[11px] text-gray-500 dark:text-gray-400">غياب من {{ $month['records'] }} حصة</span>
+                            @else
+                                <span class="block text-2xl font-black text-gray-300 dark:text-gray-600">—</span>
+                                <span class="block text-[11px] text-gray-400">لا تسجيل</span>
+                            @endif
+                        </button>
+                    @endforeach
+                </div>
+            </section>
+        @endif
+
         @if ($report['is_future'])
             <div class="rounded-xl border border-dashed border-gray-300 p-8 text-center text-sm text-gray-500 dark:border-white/15 dark:text-gray-400">
                 هذه الفترة لم تبدأ بعد. اختر فترة سابقة لعرض الغياب.

@@ -104,7 +104,7 @@ class PaymentResource extends Resource
                     ->badge()
                     ->sortable(),
                 TextColumn::make('amount')
-                    ->numeric()
+                    ->formatStateUsing(fn (Payment $record): string => $record->amountLabel())
                     ->sortable()
                     ->label('المبلغ'),
                 TextColumn::make('payment_date')
@@ -187,6 +187,7 @@ class PaymentResource extends Resource
                 ActionGroup::make([
                     Tables\Actions\Action::make('show_receipt')
                         ->label('عرض الإيصال')
+                        ->hidden(fn (Payment $record): bool => $record->is_exempt || $record->is_dropout)
                         ->icon('heroicon-o-printer')
                         ->modalContent(fn (Payment $record) => view('filament.resources.payment-resource.pages.receipt-preview', [
                             'payments' => collect([$record]),

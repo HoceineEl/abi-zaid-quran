@@ -79,6 +79,9 @@ class MemorizersRelationManager extends RelationManager
                 TextColumn::make('name')
                     ->weight(FontWeight::Bold)
                     ->icon(function (Memorizer $record) {
+                        if ($record->has_dropout_this_month) {
+                            return 'heroicon-o-pause-circle';
+                        }
                         if ($record->has_payment_this_month) {
                             return 'heroicon-o-check-circle';
                         }
@@ -94,6 +97,9 @@ class MemorizersRelationManager extends RelationManager
                     ->action(self::getPayAction())
                     ->searchable()
                     ->color(function (Memorizer $record) {
+                        if ($record->has_dropout_this_month) {
+                            return 'gray';
+                        }
                         if ($record->has_payment_this_month) {
                             return 'success';
                         }

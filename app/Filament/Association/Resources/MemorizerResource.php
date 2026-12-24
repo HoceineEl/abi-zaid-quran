@@ -194,6 +194,9 @@ class MemorizerResource extends Resource
                 TextColumn::make('name')
                     ->weight(FontWeight::Bold)
                     ->icon(function (Memorizer $record) {
+                        if ($record->has_dropout_this_month) {
+                            return 'heroicon-o-pause-circle';
+                        }
                         if ($record->has_payment_this_month) {
                             return 'heroicon-o-check-circle';
                         }
@@ -205,6 +208,9 @@ class MemorizerResource extends Resource
                     })
                     ->searchable()
                     ->color(function (Memorizer $record) {
+                        if ($record->has_dropout_this_month) {
+                            return 'gray';
+                        }
                         if ($record->has_payment_this_month) {
                             return 'success';
                         }
@@ -805,7 +811,7 @@ class MemorizerResource extends Resource
             ->paginated([10, 25, 50, 100, 200])
             ->modifyQueryUsing(function (Builder $query) {
                 $query
-                    ->with(['group:id,name', 'round:id,name', 'guardian:id,name,phone', 'payments:id,memorizer_id,payment_date', 'reminderLogs:id,memorizer_id,created_at']);
+                    ->with(['group:id,name', 'round:id,name', 'guardian:id,name,phone', 'payments:id,memorizer_id,type,payment_date,is_exempt,is_dropout', 'reminderLogs:id,memorizer_id,created_at']);
             })
             ->recordClasses(fn (Memorizer $record): ?string => ! $record->has_payment_this_month && $record->has_sent_reminder_this_month
                 ? 'bg-yellow-50 dark:bg-yellow-950/20'

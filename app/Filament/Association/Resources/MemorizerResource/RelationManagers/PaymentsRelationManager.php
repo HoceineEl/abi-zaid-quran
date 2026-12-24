@@ -3,6 +3,7 @@
 namespace App\Filament\Association\Resources\MemorizerResource\RelationManagers;
 
 use App\Enums\PaymentType;
+use App\Models\Payment;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Resources\RelationManagers\RelationManager;
@@ -53,7 +54,7 @@ class PaymentsRelationManager extends RelationManager
                     ->badge(),
                 Tables\Columns\TextColumn::make('amount')
                     ->label('المبلغ')
-                    ->suffix(' درهم'),
+                    ->formatStateUsing(fn (Payment $record): string => $record->amountLabel()),
                 Tables\Columns\TextColumn::make('payment_date')
                     ->label('تاريخ الدفع')
                     ->date('Y-m-d'),

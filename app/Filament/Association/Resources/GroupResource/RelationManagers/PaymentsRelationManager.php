@@ -2,6 +2,7 @@
 
 namespace App\Filament\Association\Resources\GroupResource\RelationManagers;
 
+use App\Models\Payment;
 use Carbon\Carbon;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Form;
@@ -103,11 +104,17 @@ class PaymentsRelationManager extends RelationManager
                     ->falseColor('danger')
                     ->size(IconColumnSize::ExtraLarge)
                     ->state(function ($record) use ($date) {
-                        return $record->payments()
+                        $payments = $record->payments()
                             ->monthly()
                             ->whereYear('payment_date', $date->year)
                             ->whereMonth('payment_date', $date->month)
-                            ->exists();
+                            ->get();
+
+                        return match (Payment::statusOf($payments)) {
+                            'paid' => true,
+                            'unpaid' => false,
+                            default => null,
+                        };
                     });
             })->toArray();
     }

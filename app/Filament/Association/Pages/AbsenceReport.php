@@ -3,6 +3,7 @@
 namespace App\Filament\Association\Pages;
 
 use App\Models\Attendance;
+use App\Models\Memorizer;
 use App\Models\User;
 use App\Services\AbsenceReportService;
 use App\Services\AttendanceExcelExportService;
@@ -20,6 +21,7 @@ use Filament\Forms\Get;
 use Filament\Forms\Set;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Illuminate\Database\Eloquent\Builder;
 use Livewire\Attributes\Computed;
 
 class AbsenceReport extends Page implements HasForms
@@ -119,7 +121,10 @@ class AbsenceReport extends Page implements HasForms
                         ->options(fn () => User::whereHas('memoGroups')->orderBy('name')->pluck('name', 'id'))
                         ->searchable()
                         ->hidden(fn () => auth()->user()->isTeacher())
-                        ->afterStateUpdated(fn (Set $set) => $set('group_id', null))
+                        ->afterStateUpdated(function (Set $set): void {
+                            $set('group_id', null);
+                            $set('memorizer_id', null);
+                        })
                         ->live(),
                     Select::make('group_id')
                         ->label('الحلقة')
@@ -128,6 +133,24 @@ class AbsenceReport extends Page implements HasForms
                             ->groupsQuery(auth()->user(), filled($get('teacher_id')) ? (int) $get('teacher_id') : null)
                             ->pluck('name', 'id'))
                         ->searchable()
+                        ->afterStateUpdated(fn (Set $set) => $set('memorizer_id', null))
+                        ->live(),
+                    Select::make('memorizer_id')
+                        ->label('الطالب')
+                        ->placeholder('ابحث باسم الطالب')
+                        ->searchPrompt('اكتب اسم الطالب أو رقم هاتفه')
+                        ->noSearchResultsMessage('لا يوجد طالب بهذا الاسم في هذه الحلقات')
+                        ->searchable()
+                        ->getSearchResultsUsing(fn (string $search, Get $get): array => $this->memorizersQuery($get('teacher_id'), $get('group_id'))
+                            ->matching($search)
+                            ->orderBy('name')
+                            ->limit(30)
+                            ->get()
+                            ->mapWithKeys(fn (Memorizer $memorizer) => [$memorizer->id => $this->memorizerLabel($memorizer)])
+                            ->all())
+                        ->getOptionLabelUsing(fn ($value): ?string => ($memorizer = $this->memorizersQuery()->find($value))
+                            ? $this->memorizerLabel($memorizer)
+                            : null)
                         ->live(),
                 ]),
             ]);
@@ -145,6 +168,37 @@ class AbsenceReport extends Page implements HasForms
         $groups = $this->report['groups'];
 
         return count($groups) === 1 ? $groups[0] : null;
+    }
+
+    /** @return array<int, array{key: string, label: string, records: int, absent: int, justified: int}> */
+    #[Computed]
+    public function studentMonths(): array
+    {
+        if (blank($this->filters['memorizer_id'] ?? null)) {
+            return [];
+        }
+
+        $group = app(AbsenceReportService::class)->build([
+            'period' => 'school_year',
+            'school_year' => AbsenceReportService::schoolYearOf($this->report['from']),
+            'memorizer_id' => $this->filters['memorizer_id'],
+        ], auth()->user())['groups'][0] ?? null;
+
+        return collect($group['columns'] ?? [])
+            ->filter(fn (array $month) => $month['key'] <= today()->format('Y-m'))
+            ->map(fn (array $month) => [
+                'key' => $month['key'],
+                'label' => $month['label'].' '.$month['sub'],
+            ] + ($group['students'][0]['cells'][$month['key']] ?? ['records' => 0, 'absent' => 0, 'justified' => 0]))
+            ->values()
+            ->all();
+    }
+
+    public function showMonth(string $month): void
+    {
+        $this->filters['period'] = 'month';
+        $this->filters['month'] = $month;
+        unset($this->report, $this->selectedGroup, $this->studentMonths);
     }
 
     public function showGroup(int $groupId): void
@@ -175,6 +229,21 @@ class AbsenceReport extends Page implements HasForms
                     return app(AttendanceExcelExportService::class)->downloadAbsenceReport($this->report);
                 }),
         ];
+    }
+
+    private function memorizersQuery(int|string|null $teacherId = null, int|string|null $groupId = null): Builder
+    {
+        return Memorizer::query()
+            ->with('group:id,name')
+            ->whereIn('memo_group_id', app(AbsenceReportService::class)
+                ->groupsQuery(auth()->user(), filled($teacherId) ? (int) $teacherId : null)
+                ->when(filled($groupId), fn (Builder $query) => $query->whereKey($groupId))
+                ->select('id'));
+    }
+
+    private function memorizerLabel(Memorizer $memorizer): string
+    {
+        return $memorizer->name.' — '.$memorizer->group->name;
     }
 
     /** @return array<string, string> */

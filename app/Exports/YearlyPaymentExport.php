@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Exports;
 
 use App\Models\Memorizer;
+use App\Models\Payment;
 use Carbon\Carbon;
 use Carbon\CarbonPeriod;
 use Maatwebsite\Excel\Concerns\FromArray;
@@ -25,6 +26,8 @@ class YearlyPaymentExport implements FromArray, WithEvents, WithHeadings, WithTi
     private const STATUS_UNPAID = 'غير مدفوع';
 
     private const STATUS_EXEMPT = 'معفي';
+
+    private const STATUS_DROPOUT = 'انقطاع';
 
     private const CHECKBOX_OFF = '☐';
 
@@ -109,17 +112,24 @@ class YearlyPaymentExport implements FromArray, WithEvents, WithHeadings, WithTi
                 $line[] = self::STATUS_EXEMPT;
             } else {
                 $paidCount = 0;
+                $dueCount = $monthCount;
                 foreach ($this->months as $month) {
                     $cell = $row['cells'][$month['key']];
                     if ($cell['type'] === 'paid') {
                         $line[] = $cell['amount'];
                         $paidCount++;
+                    } elseif ($cell['type'] === 'dropout') {
+                        $line[] = self::STATUS_DROPOUT;
+                        $dueCount--;
+                    } elseif ($cell['type'] === 'exempt') {
+                        $line[] = self::STATUS_EXEMPT;
+                        $dueCount--;
                     } else {
                         $line[] = self::STATUS_UNPAID;
                     }
                 }
                 $line[] = $row['row_total'];
-                $line[] = "{$paidCount} / {$monthCount}";
+                $line[] = "{$paidCount} / {$dueCount}";
             }
 
             $line[] = self::CHECKBOX_OFF;
@@ -183,7 +193,7 @@ class YearlyPaymentExport implements FromArray, WithEvents, WithHeadings, WithTi
         $this->applyBlock($sheet->getStyle('A1'), self::COLOR_EMERALD, self::COLOR_WHITE, bold: true, size: 16);
 
         $sheet->mergeCells("A2:{$lastColumn}2");
-        $sheet->setCellValue('A2', 'تاريخ التقرير: '.now()->format('Y-m-d').'  ·  مدفوع · غير مدفوع · معفي');
+        $sheet->setCellValue('A2', 'تاريخ التقرير: '.now()->format('Y-m-d').'  ·  مدفوع · غير مدفوع · معفي · انقطاع');
         $sheet->getRowDimension(2)->setRowHeight(20);
         $this->applyBlock($sheet->getStyle('A2'), self::COLOR_CREAM, self::COLOR_GOLD_TEXT, bold: true, size: 11);
     }
@@ -363,12 +373,12 @@ class YearlyPaymentExport implements FromArray, WithEvents, WithHeadings, WithTi
             return self::PALETTE_EXEMPT;
         }
 
-        $monthCount = count($this->months);
-        $paidCount = (int) explode('/', (string) $value)[0];
-        $ratio = $monthCount > 0 ? $paidCount / $monthCount : 0;
+        [$paidCount, $dueCount] = array_map('intval', explode('/', (string) $value));
+        $ratio = $dueCount > 0 ? $paidCount / $dueCount : 0;
 
         return match (true) {
-            $paidCount >= $monthCount => self::PALETTE_PAID,
+            $dueCount === 0 => self::PALETTE_NEUTRAL,
+            $paidCount >= $dueCount => self::PALETTE_PAID,
             $ratio >= 0.75 => self::PALETTE_PARTIAL,
             default => self::PALETTE_UNPAID,
         };
@@ -447,9 +457,7 @@ class YearlyPaymentExport implements FromArray, WithEvents, WithHeadings, WithTi
             $cells = [];
             $rowTotal = 0.0;
 
-            $byKey = $memorizer->payments
-                ->groupBy(fn ($p) => $p->payment_date->format('Y-m'))
-                ->map(fn ($payments) => (float) $payments->sum('amount'));
+            $byKey = $memorizer->payments->groupBy(fn ($p) => $p->payment_date->format('Y-m'));
 
             foreach ($this->months as $month) {
                 if ($memorizer->exempt) {
@@ -458,13 +466,10 @@ class YearlyPaymentExport implements FromArray, WithEvents, WithHeadings, WithTi
                     continue;
                 }
 
-                if ($byKey->has($month['key'])) {
-                    $amount = $byKey->get($month['key']);
-                    $cells[$month['key']] = ['type' => 'paid', 'amount' => $amount];
-                    $rowTotal += $amount;
-                } else {
-                    $cells[$month['key']] = ['type' => 'unpaid'];
-                }
+                $payments = $byKey->get($month['key'], collect());
+                $amount = (float) $payments->sum('amount');
+                $cells[$month['key']] = ['type' => Payment::statusOf($payments), 'amount' => $amount];
+                $rowTotal += $amount;
             }
 
             return [

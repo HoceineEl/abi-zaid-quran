@@ -9,7 +9,7 @@
     $exemptCount = collect($rows)->where('exempt', true)->count();
     $activeCount = $totalRows - $exemptCount;
     $monthCount = count($months);
-    $maxPossible = $activeCount * $monthCount;
+    $maxPossible = collect($rows)->where('exempt', false)->sum('months_count');
     $totalPaidCells = collect($rows)->where('exempt', false)->sum('paid_count');
     $coverage = $maxPossible > 0 ? round($totalPaidCells / $maxPossible * 100) : 0;
 @endphp
@@ -136,6 +136,11 @@
         color: #0066cc;
         font-weight: 700;
     }
+    td.cell-dropout {
+        background: #f2f2f2 !important;
+        color: #7f7f7f;
+        font-weight: 700;
+    }
     td.cell-total {
         background: #fff2cc !important;
         color: #8b6914;
@@ -236,6 +241,9 @@
                             @case('exempt')
                                 <td class="cell-exempt">معفي</td>
                                 @break
+                            @case('dropout')
+                                <td class="cell-dropout">انقطاع</td>
+                                @break
                             @default
                                 <td class="cell-unpaid">—</td>
                         @endswitch
@@ -247,6 +255,7 @@
                         <td class="cell-total">{{ $fmtAmount($row['row_total']) }}</td>
                         @php
                             $summaryClass = match (true) {
+                                $row['months_count'] === 0 => '',
                                 $row['paid_count'] >= $row['months_count'] => 'full',
                                 $row['paid_count'] === 0 => 'empty',
                                 default => 'partial',

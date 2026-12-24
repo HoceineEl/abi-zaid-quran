@@ -9,13 +9,14 @@ use App\Models\Memorizer;
 use App\Models\Payment;
 use Carbon\Carbon;
 use Carbon\CarbonPeriod;
+use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
-use Filament\Forms\Components\Toggle;
+use Filament\Forms\Components\ToggleButtons;
 use Filament\Forms\Get;
 use Filament\Notifications\Actions\Action as NotificationAction;
 use Filament\Notifications\Notification;
@@ -330,6 +331,7 @@ class MonthlyPaymentsTracker extends Page implements HasTable
                     ->queries(
                         true: fn (Builder $query) => $query->whereHas('payments', fn (Builder $q) => $q
                             ->monthly()
+                            ->paid()
                             ->whereYear('payment_date', now()->year)
                             ->whereMonth('payment_date', now()->month)),
                         false: fn (Builder $query) => $query->where('exempt', false)
@@ -369,11 +371,13 @@ class MonthlyPaymentsTracker extends Page implements HasTable
                 ->icon(fn (string $state): string => match ($state) {
                     'paid' => 'heroicon-s-check-circle',
                     'exempt' => 'heroicon-o-minus-circle',
+                    'dropout' => 'heroicon-o-pause-circle',
                     default => 'heroicon-o-x-circle',
                 })
                 ->color(fn (string $state): string => match ($state) {
                     'paid' => 'success',
                     'exempt' => 'gray',
+                    'dropout' => 'warning',
                     default => 'danger',
                 })
                 ->action($this->monthCellAction($month));
@@ -389,13 +393,7 @@ class MonthlyPaymentsTracker extends Page implements HasTable
             return 'exempt';
         }
 
-        $payments = $this->paymentsFor($record, $month);
-
-        return match (true) {
-            $payments->isEmpty() => 'unpaid',
-            $payments->every->is_exempt => 'exempt',
-            default => 'paid',
-        };
+        return Payment::statusOf($this->paymentsFor($record, $month));
     }
 
     /**
@@ -409,15 +407,12 @@ class MonthlyPaymentsTracker extends Page implements HasTable
 
         $payments = $this->paymentsFor($record, $month);
 
-        if ($payments->isEmpty()) {
-            return $month['label'].' — غير مدفوع';
-        }
-
-        if ($payments->every->is_exempt) {
-            return $month['label'].' — معفى';
-        }
-
-        return $month['label'].' — '.number_format((float) $payments->sum('amount')).' د.م';
+        return $month['label'].' — '.match (Payment::statusOf($payments)) {
+            'unpaid' => 'غير مدفوع',
+            'exempt' => 'معفى',
+            'dropout' => 'انقطاع',
+            default => number_format((float) $payments->sum('amount')).' د.م',
+        };
     }
 
     /**
@@ -474,11 +469,12 @@ class MonthlyPaymentsTracker extends Page implements HasTable
      * @param  array<int, array<string, mixed>>  $months
      * @return array<int, array<string, mixed>>
      */
-    protected function dueMonths(array $months): array
+    protected function dueMonths(Memorizer $record, array $months): array
     {
         $currentKey = now()->format('Y-m');
 
-        return array_values(array_filter($months, fn (array $month): bool => $month['key'] <= $currentKey));
+        return array_values(array_filter($months, fn (array $month): bool => $month['key'] <= $currentKey
+            && ! in_array($this->cellType($record, $month), ['exempt', 'dropout'], true)));
     }
 
     /**
@@ -490,7 +486,7 @@ class MonthlyPaymentsTracker extends Page implements HasTable
             return 'معفى';
         }
 
-        $dueMonths = $this->dueMonths($months);
+        $dueMonths = $this->dueMonths($record, $months);
 
         return $this->paidMonthsCount($record, $dueMonths).' / '.count($dueMonths);
     }
@@ -504,7 +500,7 @@ class MonthlyPaymentsTracker extends Page implements HasTable
             return 'gray';
         }
 
-        $dueMonths = $this->dueMonths($months);
+        $dueMonths = $this->dueMonths($record, $months);
         $total = count($dueMonths);
         $paid = $this->paidMonthsCount($record, $dueMonths);
 
@@ -550,6 +546,8 @@ class MonthlyPaymentsTracker extends Page implements HasTable
             ->modalWidth('md')
             ->hidden(fn (Memorizer $record): bool => $record->exempt)
             ->fillForm(fn (Memorizer $record): array => [
+                'status' => 'paid',
+                'dropout_months' => $this->defaultDropoutMonths($record, $month),
                 'amount' => $month['type'] === PaymentType::MONTHLY ? ($record->group?->price ?? 70) : null,
                 'payment_date' => $this->paymentDateFor($month)->toDateString(),
             ])
@@ -564,20 +562,43 @@ class MonthlyPaymentsTracker extends Page implements HasTable
                         ->content($month['type'] === PaymentType::MONTHLY
                             ? 'سجّل دفعة الشهر ثم اطبع الإيصال.'
                             : 'سجّل '.$month['type']->getLabel().' ثم اطبع الإيصال.'),
-                    Toggle::make('is_exempt')
-                        ->label('معفى من هذا الواجب')
-                        ->helperText('يظهر رماديًا ولا يُحسب ضمن غير المؤدين.')
+                    ToggleButtons::make('status')
+                        ->label('الحالة')
+                        ->options([
+                            'paid' => 'دفع',
+                            'exempt' => 'معفى',
+                            ...($month['type'] === PaymentType::MONTHLY ? ['dropout' => 'انقطاع'] : []),
+                        ])
+                        ->colors(['paid' => 'success', 'exempt' => 'gray', 'dropout' => 'warning'])
+                        ->icons([
+                            'paid' => 'heroicon-o-check-circle',
+                            'exempt' => 'heroicon-o-minus-circle',
+                            'dropout' => 'heroicon-o-pause-circle',
+                        ])
+                        ->helperText(fn (Get $get): ?string => match ($get('status')) {
+                            'exempt' => 'لن يُحسب الطالب ضمن غير المؤدين لهذا الواجب.',
+                            'dropout' => 'لن تُحسب هذه الأشهر على الطالب، وتبقى دفعاته السابقة محفوظة.',
+                            default => null,
+                        })
+                        ->inline()
+                        ->required()
                         ->live(),
+                    CheckboxList::make('dropout_months')
+                        ->label('أشهر الانقطاع')
+                        ->options(fn (): array => $this->unpaidMonthOptions($record))
+                        ->columns(2)
+                        ->required()
+                        ->visible(fn (Get $get): bool => $get('status') === 'dropout'),
                     TextInput::make('amount')
                         ->label('المبلغ (درهم)')
                         ->numeric()
                         ->minValue(0)
-                        ->required(fn (Get $get): bool => ! $get('is_exempt'))
-                        ->hidden(fn (Get $get): bool => (bool) $get('is_exempt')),
+                        ->required()
+                        ->visible(fn (Get $get): bool => $get('status') === 'paid'),
                     DatePicker::make('payment_date')
                         ->label('تاريخ الدفع')
                         ->required()
-                        ->hidden(fn (Get $get): bool => (bool) $get('is_exempt')),
+                        ->visible(fn (Get $get): bool => $get('status') === 'paid'),
                 ];
             })
             ->modalContent(function (Memorizer $record) use ($month) {
@@ -589,6 +610,7 @@ class MonthlyPaymentsTracker extends Page implements HasTable
 
                 return view('filament.association.pages.partials.month-paid-info', [
                     'payments' => $payments,
+                    'status' => Payment::statusOf($payments),
                     'total' => (float) $payments->sum('amount'),
                     'month' => $month,
                 ]);
@@ -602,27 +624,32 @@ class MonthlyPaymentsTracker extends Page implements HasTable
                     return [];
                 }
 
-                $isExempt = $payments->every->is_exempt;
+                $status = Payment::statusOf($payments);
+                [$deleteLabel, $deletedMessage] = match ($status) {
+                    'exempt' => ['إلغاء الإعفاء', 'تم إلغاء الإعفاء'],
+                    'dropout' => ['إلغاء الانقطاع', 'تم إلغاء الانقطاع'],
+                    default => ['حذف الدفعة', 'تم حذف الدفعة'],
+                };
 
                 return [
                     Action::make('print_'.$month['key'])
-                        ->hidden($isExempt)
+                        ->hidden($status !== 'paid')
                         ->label('طباعة الإيصال')
                         ->icon('heroicon-o-printer')
                         ->color('gray')
                         ->url(route('payments.receipt', ['payments' => $payments->pluck('id')->join(',')]), shouldOpenInNewTab: true),
 
                     Action::make('delete_'.$month['key'])
-                        ->label($isExempt ? 'إلغاء الإعفاء' : 'حذف الدفعة')
+                        ->label($deleteLabel)
                         ->icon('heroicon-o-trash')
                         ->color('danger')
                         ->requiresConfirmation()
-                        ->modalHeading($isExempt ? 'إلغاء الإعفاء' : 'حذف الدفعة')
-                        ->action(function () use ($record, $month, $isExempt): void {
+                        ->modalHeading($deleteLabel)
+                        ->action(function () use ($record, $month, $deletedMessage): void {
                             $this->paymentsFor($record, $month)->each->delete();
 
                             Notification::make()
-                                ->title($isExempt ? 'تم إلغاء الإعفاء' : 'تم حذف الدفعة')
+                                ->title($deletedMessage)
                                 ->success()
                                 ->send();
                         })
@@ -634,7 +661,13 @@ class MonthlyPaymentsTracker extends Page implements HasTable
                     return;
                 }
 
-                if ($data['is_exempt'] ?? false) {
+                if ($data['status'] === 'dropout') {
+                    $this->markDropout($record, $data['dropout_months']);
+
+                    return;
+                }
+
+                if ($data['status'] === 'exempt') {
                     $record->payments()->create([
                         'type' => $month['type'],
                         'amount' => 0,
@@ -661,6 +694,50 @@ class MonthlyPaymentsTracker extends Page implements HasTable
                     route('payments.receipt', ['payments' => $payment->id]),
                 );
             });
+    }
+
+    /** @return array<string, string> */
+    protected function unpaidMonthOptions(Memorizer $record): array
+    {
+        return collect($this->monthsInRange())
+            ->filter(fn (array $month): bool => $this->cellType($record, $month) === 'unpaid')
+            ->pluck('label', 'key')
+            ->all();
+    }
+
+    /**
+     * @param  array<string, mixed>  $month
+     * @return array<int, string>
+     */
+    protected function defaultDropoutMonths(Memorizer $record, array $month): array
+    {
+        $lastKey = max($month['key'], now()->format('Y-m'));
+
+        return collect($this->unpaidMonthOptions($record))
+            ->keys()
+            ->filter(fn (string $key): bool => $key >= $month['key'] && $key <= $lastKey)
+            ->values()
+            ->all();
+    }
+
+    /** @param  array<int, string>  $keys */
+    protected function markDropout(Memorizer $record, array $keys): void
+    {
+        $months = collect($this->monthsInRange())
+            ->whereIn('key', array_intersect($keys, array_keys($this->unpaidMonthOptions($record))));
+
+        $record->payments()->createMany($months->map(fn (array $month): array => [
+            'type' => PaymentType::MONTHLY,
+            'amount' => 0,
+            'is_dropout' => true,
+            'payment_date' => $this->paymentDateFor($month),
+        ]));
+
+        Notification::make()
+            ->title('تم تسجيل الانقطاع')
+            ->body($months->pluck('label')->join('، ', ' و'))
+            ->success()
+            ->send();
     }
 
     /**
@@ -818,6 +895,7 @@ class MonthlyPaymentsTracker extends Page implements HasTable
                     }
 
                     $alreadyPaid = $record->payments()
+                        ->notDropout()
                         ->ofType($slot['type'])
                         ->when(
                             $feeType,

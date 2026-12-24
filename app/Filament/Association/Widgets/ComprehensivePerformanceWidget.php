@@ -36,7 +36,7 @@ class ComprehensivePerformanceWidget extends BaseWidget
 
         // Calculate payment compliance
         $paidStudents = Memorizer::whereHas('payments', function ($query) use ($yearStart, $yearEnd) {
-            $query->monthly()->whereBetween('payment_date', [$yearStart, $yearEnd]);
+            $query->monthly()->paid()->whereBetween('payment_date', [$yearStart, $yearEnd]);
         })->where('exempt', false)->count();
 
         $nonExemptStudents = Memorizer::where('exempt', false)->count();

@@ -3,6 +3,7 @@
 namespace App\Exports;
 
 use App\Models\MemoGroup;
+use App\Models\Payment;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 use Maatwebsite\Excel\Concerns\WithEvents;
@@ -57,14 +58,19 @@ class GroupStudentsPaymentExport implements FromCollection, ShouldAutoSize, With
                 $currentYear = now()->year;
 
                 // Check payment status for selected month
-                $selectedMonthPayment = $memorizer->payments()
+                $selectedMonthStatus = Payment::statusOf($memorizer->payments()
                     ->monthly()
                     ->whereYear('payment_date', $currentYear)
                     ->whereMonth('payment_date', intval($this->selectedMonth))
-                    ->exists();
+                    ->get());
 
                 // Determine payment status with exemption check
-                $selectedPaymentStatus = $memorizer->exempt ? 'معفي' : ($selectedMonthPayment ? 'مدفوع' : 'غير مدفوع');
+                $selectedPaymentStatus = $memorizer->exempt ? 'معفي' : match ($selectedMonthStatus) {
+                    'paid' => 'مدفوع',
+                    'exempt' => 'معفي',
+                    'dropout' => 'انقطاع',
+                    default => 'غير مدفوع',
+                };
 
                 // Get phone number (student's or guardian's)
                 $phoneNumber = $memorizer->phone ?: ($memorizer->guardian?->phone ?? 'غير محدد');

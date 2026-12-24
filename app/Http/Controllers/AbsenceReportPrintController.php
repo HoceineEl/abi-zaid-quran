@@ -22,6 +22,7 @@ class AbsenceReportPrintController extends Controller
             'to' => ['nullable', 'date'],
             'teacher_id' => ['nullable', 'integer'],
             'group_id' => ['nullable', 'integer'],
+            'memorizer_id' => ['nullable', 'integer'],
         ]);
 
         return view('reports.absence-print', [

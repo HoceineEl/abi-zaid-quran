@@ -58,7 +58,7 @@ class AssociationStatsOverview extends BaseWidget
                         <div class="text-warning-500">الطالبات غير المسددات: %d</div>
                     </div>',
                     Memorizer::whereHas('payments', function ($query) use ($dateFrom, $dateTo) {
-                        $query->monthly()->whereBetween('payment_date', [$dateFrom, $dateTo]);
+                        $query->monthly()->paid()->whereBetween('payment_date', [$dateFrom, $dateTo]);
                     })
                         ->whereHas('teacher', function ($query) {
                             $query->where('sex', 'male');
@@ -66,7 +66,7 @@ class AssociationStatsOverview extends BaseWidget
                         ->where('exempt', false)
                         ->count(),
                     Memorizer::whereHas('payments', function ($query) use ($dateFrom, $dateTo) {
-                        $query->monthly()->whereBetween('payment_date', [$dateFrom, $dateTo]);
+                        $query->monthly()->paid()->whereBetween('payment_date', [$dateFrom, $dateTo]);
                     })
                         ->whereHas('teacher', function ($query) {
                             $query->where('sex', 'female');
